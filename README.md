@@ -2,6 +2,12 @@
 
 Adds a logged-in front-end contextual menu for editors. Hover content to reveal a small cursor-following **Edit** pill, click the content, and choose the best matching Classic Editor field or ACF field on the post edit screen.
 
+## Standalone installation
+
+Upload the release ZIP through Plugins > Add New > Upload Plugin and activate it. There is no license server, Fleet enrollment, MRN theme or Stack requirement. Use a WordPress site with the classic editing screen for Classic Editor field navigation. ACF is optional. On sites using the block editor, the edit link follows the site's editor choice; individual blocks are not mapped.
+
+Open a single post or page you can edit, turn on Context Edit in the toolbar, and click the rendered content. Standard themes must call WordPress's normal front-end hooks. Without exact template attributes the plugin matches visible content against stored values; identical values can have multiple matches. An unavailable row never redirects focus to the first matching field. The plugin does not save changes.
+
 ## What It Does
 
 - Runs only for logged-in users who can edit the current singular post.

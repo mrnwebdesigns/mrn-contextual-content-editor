@@ -97,7 +97,7 @@
 		try {
 			return window.sessionStorage.getItem(enabledStorageKey) === 'on';
 		} catch (error) {
-			return true;
+			return false;
 		}
 	}
 

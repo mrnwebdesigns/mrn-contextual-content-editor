@@ -37,16 +37,11 @@
 	}
 
 	function fieldSelector(step) {
-		var selectors = [];
+		// Names can repeat under different keys. Never broaden an exact key match.
 		if (step.key) {
-			selectors.push('.acf-field[data-key="' + cssEscape(step.key) + '"]');
+			return '.acf-field[data-key="' + cssEscape(step.key) + '"]';
 		}
-
-		if (step.name) {
-			selectors.push('.acf-field[data-name="' + cssEscape(step.name) + '"]');
-		}
-
-		return selectors.join(', ');
+		return step.name ? '.acf-field[data-name="' + cssEscape(step.name) + '"]' : '';
 	}
 
 	function revealRow(row) {
@@ -88,16 +83,10 @@
 			return null;
 		}
 
-		if (scope.matches && scope.matches(selector)) {
-			return scope;
-		}
-
-		var fields = queryAll(scope, selector);
-		if (!fields.length) {
-			return null;
-		}
-
-		return fields.find(isVisible) || fields[0];
+		var fields = queryAll(scope, selector).filter(function (candidate) {
+			return !candidate.closest('.acf-clone');
+		});
+		return fields.length === 1 ? fields[0] : null;
 	}
 
 	function getTopLevelRows(scope, kind) {
@@ -127,27 +116,18 @@
 	}
 
 	function findRowInScope(scope, step) {
-		var kind = step.kind || 'repeater';
-		var rows = getTopLevelRows(scope, kind);
-		if (!rows.length) {
+		if (!Number.isInteger(step.index) || step.index < 0) {
 			return null;
 		}
 
-		var rowIndex = Number(step.index) || 0;
-		var indexedRow = rows[rowIndex] || null;
-		if (kind === 'flexible_content' && step.layout) {
-			if (indexedRow && (indexedRow.getAttribute('data-layout') || '') === step.layout) {
-				return indexedRow;
-			}
-
-			var layoutRows = rows.filter(function (row) {
-				return (row.getAttribute('data-layout') || '') === step.layout;
-			});
-
-			return layoutRows[rowIndex] || indexedRow;
+		var rows = getTopLevelRows(scope, step.kind).filter(function (row) {
+			return !row.closest('.acf-clone') && row.closest('.acf-field') === scope;
+		});
+		var row = rows[step.index];
+		if (!row || (step.layout && row.getAttribute('data-layout') !== step.layout)) {
+			return null;
 		}
-
-		return indexedRow;
+		return row;
 	}
 
 	function findAcfFieldByPath(path) {
@@ -187,8 +167,13 @@
 	}
 
 	function focusInside(element) {
-		var focusSelector = 'input:not([type="hidden"]), textarea, select, button, [contenteditable="true"], iframe';
-		var focusable = element.matches && element.matches(focusSelector) ? element : element.querySelector(focusSelector);
+		var focusSelector = 'input:not([type="hidden"]), textarea, select, [contenteditable="true"], iframe';
+		var focusable = element.matches(focusSelector) ? element : queryAll(element, focusSelector).find(function (control) {
+			return isVisible(control) && !control.disabled;
+		});
+		if (!focusable) {
+			focusable = queryAll(element, 'button:not(:disabled), a[href]').find(isVisible);
+		}
 		if (!focusable) {
 			return;
 		}
@@ -253,7 +238,7 @@
 		for (var index = 0; index < textareas.length; index += 1) {
 			var textarea = textareas[index];
 			var editor = textarea.id && window.tinymce && window.tinymce.get ? window.tinymce.get(textarea.id) : null;
-			if (editor && editor.getBody && editor.getBody()) {
+			if (editor && (!editor.isHidden || !editor.isHidden()) && editor.getBody && editor.getBody()) {
 				editor.focus();
 				if (selectTextNode(editor.getBody(), text)) {
 					field.classList.add('mrn-cce-admin-focus-text-match');
@@ -262,14 +247,8 @@
 			}
 
 			var rawIndex = String(textarea.value || '').toLocaleLowerCase().indexOf(text.toLocaleLowerCase());
-			if (rawIndex !== -1 && textarea.setSelectionRange) {
-				if (isVisible(textarea)) {
-					try {
-						textarea.focus({ preventScroll: true });
-					} catch (error) {
-						textarea.focus();
-					}
-				}
+			if (rawIndex !== -1 && textarea.setSelectionRange && isVisible(textarea)) {
+				focusInside(textarea);
 				textarea.setSelectionRange(rawIndex, rawIndex + text.length);
 				field.classList.add('mrn-cce-admin-focus-text-match');
 				return true;
@@ -293,7 +272,7 @@
 	}
 
 	function markAndScroll(element) {
-		if (!element) {
+		if (!isVisible(element)) {
 			return false;
 		}
 
@@ -302,48 +281,29 @@
 		});
 
 		element.classList.add(highlightedClass);
-		element.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		element.scrollIntoView({ block: 'center', behavior: 'instant' });
 		focusInside(element);
 		return true;
 	}
 
-	function findAcfField() {
-		var pathField = findAcfFieldByPath(config.acf_path);
-		if (pathField) {
-			return pathField;
-		}
-
-		var selectors = [];
-		if (config.acf_key) {
-			selectors.push('.acf-field[data-key="' + cssEscape(config.acf_key) + '"]');
-		}
-
-		if (config.acf_name) {
-			selectors.push('.acf-field[data-name="' + cssEscape(config.acf_name) + '"]');
-		}
-
-		if (!selectors.length) {
-			return null;
-		}
-
-		return document.querySelector(selectors.join(', '));
-	}
-
 	function focusAcfField() {
-		var field = findAcfField();
+		// A row may still be loading or have been deleted. Never switch to another row.
+		var field = config.acf_path && config.acf_path.length
+			? findAcfFieldByPath(config.acf_path)
+			: findFieldInScope(document, { key: config.acf_key, name: config.acf_name });
+
 		if (!field) {
 			return false;
 		}
-
 		revealAcfContainers(field);
 		revealAcfTabs(field);
-		var focused = markAndScroll(field);
-		if (focused && config.focus_text) {
-			window.setTimeout(function () {
-				selectMatchingText(field);
-			}, 80);
+		if (!markAndScroll(field)) {
+			return false;
 		}
-		return focused;
+		if (config.focus_text) {
+			selectMatchingText(field);
+		}
+		return true;
 	}
 
 	function focusCoreField() {
@@ -351,34 +311,50 @@
 		if (config.core === 'title') {
 			target = document.getElementById('title');
 		} else if (config.core === 'content') {
-			target = document.getElementById('wp-content-wrap') || document.getElementById('content');
-			if (window.tinymce && window.tinymce.get('content')) {
-				window.tinymce.get('content').focus();
+			var editor = window.tinymce && window.tinymce.get('content');
+			if (editor && editor.getBody() && !editor.isHidden()) {
+				editor.focus();
+				return markAndScroll(editor.getContainer().querySelector('iframe'));
 			}
+			target = document.getElementById('content');
 		} else if (config.core === 'excerpt') {
-			target = document.getElementById('postexcerpt') || document.getElementById('excerpt');
+			target = document.getElementById('excerpt') || document.getElementById('postexcerpt');
 		} else if (config.core === 'thumbnail') {
 			target = document.getElementById('postimagediv');
 		}
-
 		return markAndScroll(target);
 	}
 
-	function runFocus() {
-		if (config.acf_key || config.acf_name) {
-			if (focusAcfField()) {
-				return;
-			}
-		}
+	var delays = [250, 650, 700, 1400];
+	var timer;
+	var interactions = ['pointerdown', 'keydown', 'input', 'wheel', 'touchstart'];
 
-		if (config.core) {
-			focusCoreField();
-		}
+	function stop() {
+		window.clearTimeout(timer);
+		interactions.forEach(function (type) {
+			document.removeEventListener(type, stop, true);
+		});
 	}
 
-	document.addEventListener('DOMContentLoaded', function () {
-		window.setTimeout(runFocus, 250);
-		window.setTimeout(runFocus, 900);
-		window.setTimeout(runFocus, 1600);
-	});
+	function attempt() {
+		var focused = config.acf_key || config.acf_name ? focusAcfField() : focusCoreField();
+		if (focused || !delays.length) {
+			stop();
+			return;
+		}
+		timer = window.setTimeout(attempt, delays.shift());
+	}
+
+	function start() {
+		interactions.forEach(function (type) {
+			document.addEventListener(type, stop, true);
+		});
+		timer = window.setTimeout(attempt, delays.shift());
+	}
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', start, { once: true });
+	} else {
+		start();
+	}
 }());
