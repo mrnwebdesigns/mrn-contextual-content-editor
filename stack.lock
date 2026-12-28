@@ -2,10 +2,10 @@
   "project": "mrn-contextual-content-editor",
   "release_unit": "standalone-plugin",
   "baseline": {
-    "pinned_at": "2026-06-30",
-    "repo_path": "/Users/khofmeyer/Development/MRN/plugins/mrn-contextual-content-editor",
-    "integration_target": "mrn-plugin-stack",
-    "integration_mode": "in-repo-plugin",
-    "plugin_version": "0.4.10"
+    "pinned_at": "2026-12-28",
+    "repo_path": "mrnwebdesigns/mrn-contextual-content-editor",
+    "integration_target": "wordpress",
+    "integration_mode": "standalone-plugin",
+    "plugin_version": "0.4.14"
   }
 }

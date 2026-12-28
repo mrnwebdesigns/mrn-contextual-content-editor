@@ -12,7 +12,7 @@ if ( ! defined( 'MRN_CONTEXTUAL_CONTENT_EDITOR_URL' ) ) {
 }
 
 final class MRN_Contextual_Content_Editor {
-	const VERSION      = '0.4.11';
+	const VERSION      = '0.4.14';
 	const AJAX_ACTION  = 'mrn_cce_resolve_target';
 	const AJAX_NONCE   = 'mrn_cce_resolve_target';
 	const SCRIPT_HANDLE = 'mrn-contextual-content-editor';
@@ -354,6 +354,11 @@ final class MRN_Contextual_Content_Editor {
 
 		if ( isset( $_GET['mrn_cce_focus_path'] ) ) {
 			$focus['acf_path'] = self::sanitize_acf_focus_path_json( wp_unslash( $_GET['mrn_cce_focus_path'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON path is decoded and sanitized entry-by-entry.
+			if ( empty( $focus['acf_path'] ) ) {
+				// An invalid row path must not become a page-wide field search.
+				$focus['acf_key']  = '';
+				$focus['acf_name'] = '';
+			}
 		}
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
@@ -642,7 +647,7 @@ final class MRN_Contextual_Content_Editor {
 			),
 		);
 
-		if ( 'page' === $post->post_type ) {
+		if ( ! post_type_supports( $post->post_type, 'editor' ) ) {
 			unset( $core_fields['content'] );
 		}
 
@@ -1147,14 +1152,14 @@ final class MRN_Contextual_Content_Editor {
 		}
 
 		$decoded = json_decode( (string) $raw_path, true );
-		if ( ! is_array( $decoded ) ) {
+		if ( ! is_array( $decoded ) || empty( $decoded ) || count( $decoded ) > 12 ) {
 			return array();
 		}
 
 		$path = array();
 		foreach ( $decoded as $entry ) {
 			if ( ! is_array( $entry ) || empty( $entry['type'] ) || ! is_scalar( $entry['type'] ) ) {
-				continue;
+				return array();
 			}
 
 			$type = sanitize_key( (string) $entry['type'] );
@@ -1167,17 +1172,22 @@ final class MRN_Contextual_Content_Editor {
 				continue;
 			}
 
-			if ( 'row' === $type ) {
-				$path[] = array(
-					'index'  => isset( $entry['index'] ) ? max( 0, absint( $entry['index'] ) ) : 0,
-					'kind'   => isset( $entry['kind'] ) && is_scalar( $entry['kind'] ) ? sanitize_key( (string) $entry['kind'] ) : '',
-					'layout' => isset( $entry['layout'] ) && is_scalar( $entry['layout'] ) ? sanitize_key( (string) $entry['layout'] ) : '',
-					'type'   => 'row',
-				);
+			if ( 'row' !== $type || empty( $path ) || ! isset( $entry['index'], $entry['kind'] )
+				|| ! is_int( $entry['index'] ) || $entry['index'] < 0
+				|| ! in_array( $entry['kind'], array( 'flexible_content', 'repeater' ), true )
+				|| ( isset( $entry['layout'] ) && ! is_string( $entry['layout'] ) ) ) {
+				return array();
 			}
+
+			$path[] = array(
+				'index'  => $entry['index'],
+				'kind'   => $entry['kind'],
+				'layout' => isset( $entry['layout'] ) ? sanitize_key( $entry['layout'] ) : '',
+				'type'   => 'row',
+			);
 		}
 
-		return array_slice( $path, 0, 12 );
+		return 'field' === end( $path )['type'] ? $path : array();
 	}
 
 	/**
@@ -1743,7 +1753,20 @@ final class MRN_Contextual_Content_Editor {
 	 */
 	private static function normalize_text( $text ) {
 		$text = html_entity_decode( wp_strip_all_tags( strip_shortcodes( (string) $text ) ), ENT_QUOTES, get_bloginfo( 'charset' ) );
-		$text = preg_replace( '/\s+/', ' ', trim( $text ) );
+		// Front-end wptexturize substitutions can differ from stored post and ACF text.
+		$text = strtr(
+			$text,
+			array(
+				"\u{2018}" => "'",
+				"\u{2019}" => "'",
+				"\u{201c}" => '"',
+				"\u{201d}" => '"',
+				"\u{2013}" => '-',
+				"\u{2014}" => '-',
+				"\u{2026}" => '...',
+			)
+		);
+		$text = preg_replace( '/\s+/u', ' ', trim( $text ) );
 		$text = is_string( $text ) ? $text : '';
 
 		return function_exists( 'mb_strtolower' ) ? mb_strtolower( $text ) : strtolower( $text );
